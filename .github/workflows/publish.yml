@@ -1,0 +1,58 @@
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish.yml"]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "render run id"
+        default: "49619930347"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      RUN_ID: ${{ github.event.inputs.run_id || '49619930347' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -qq ffmpeg > /dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-video
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: final
+      - name: Inspect and make a copy under 95 MB
+        run: |
+          ls -la final
+          ffprobe -v error -show_entries format=duration,size,bit_rate -of compact final/Curvature-v2.mp4
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 final/Curvature-v2.mp4)
+          # 2-pass to ~85 MB total, keep the audio as is
+          VB=$(python3 -c "print(int((85*8*1024*1024/$DUR - 192000)/1000))")
+          echo "video bitrate ${VB}k"
+          ffmpeg -v error -y -i final/Curvature-v2.mp4 -c:v libx264 -preset slow -b:v ${VB}k -pass 1 -an -f mp4 /dev/null
+          ffmpeg -v error -y -i final/Curvature-v2.mp4 -c:v libx264 -preset slow -b:v ${VB}k -pass 2 \
+            -c:a copy -movflags +faststart Curvature-v2-web.mp4
+          ls -la Curvature-v2-web.mp4
+      - name: Release with the full-quality file
+        run: |
+          gh release delete v2 -y --cleanup-tag 2>/dev/null || true
+          gh release create v2 final/Curvature-v2.mp4 Curvature-v2-web.mp4 \
+            --title "Curvature v2 (render run $RUN_ID)" --notes "Full quality and web-size versions."
+      - name: Publish web copy to the output branch
+        run: |
+          mkdir /tmp/pub && cp Curvature-v2-web.mp4 /tmp/pub/
+          git config user.name "render-bot"; git config user.email "render-bot@users.noreply.github.com"
+          git checkout --orphan output
+          git rm -rf -q --cached . && git clean -fdxq
+          cp /tmp/pub/Curvature-v2-web.mp4 .
+          git add Curvature-v2-web.mp4
+          git commit -q -m "Rendered video (run $RUN_ID)"
+          git push -f origin output
