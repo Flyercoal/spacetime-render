@@ -1,0 +1,92 @@
+name: render
+
+on:
+  push:
+    branches: [main]
+    paths: ["sim.py", "render.py", "audio.py", ".github/workflows/render.yml"]
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: "Cycles samples per pixel"
+        default: "24"
+
+permissions:
+  contents: write
+
+env:
+  TOTAL_FRAMES: 1830      # 61 s at 30 fps
+  CHUNKS: 20
+  SAMPLES: ${{ github.event.inputs.samples || '24' }}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: System libraries and fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxrender1 libxxf86vm1 libxfixes3 libxi6 libxkbcommon0 libsm6 \
+            libgl1 libegl1 libcairo2 fontconfig ffmpeg > /dev/null
+          mkdir -p ~/.fonts && cp fonts/*.otf ~/.fonts/ && fc-cache -f > /dev/null
+      - name: Python packages
+        run: pip install -q bpy==5.3.1 numpy opencv-python-headless cairocffi
+      - name: Render frames
+        run: |
+          C=${{ matrix.chunk }}
+          PER=$(( (TOTAL_FRAMES + CHUNKS - 1) / CHUNKS ))
+          S=$(( C * PER )); E=$(( S + PER )); [ $E -gt $TOTAL_FRAMES ] && E=$TOTAL_FRAMES
+          echo "chunk $C frames $S..$E samples $SAMPLES"
+          python render.py $S $E frames 1.0 $SAMPLES 2>&1 | grep -v "EGL" | grep -E "^frame|Error|Traceback|File "
+          test -f frames/f$(printf %05d $((E-1))).png
+          ffmpeg -v error -y -framerate 30 -start_number $S -i frames/f%05d.png \
+            -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -r 30 chunk_$(printf %02d $C).mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: chunk_*.mp4
+          retention-days: 7
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get install -y -qq ffmpeg > /dev/null && pip install -q numpy
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          merge-multiple: true
+      - name: Join chunks and add sound
+        run: |
+          ls parts
+          for f in $(ls parts/chunk_*.mp4 | sort); do echo "file '$f'"; done > list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy video.mp4
+          python audio.py
+          ffmpeg -v error -y -i video.mp4 -i audio.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k \
+            -shortest -movflags +faststart "Curvature-v2.mp4"
+          ffprobe -v error -show_entries format=duration,size -of compact "Curvature-v2.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-video
+          path: Curvature-v2.mp4
+      - name: Publish to the output branch
+        run: |
+          git config user.name "render-bot"; git config user.email "render-bot@users.noreply.github.com"
+          git checkout --orphan output
+          git rm -rf -q . ; git clean -fdq -e Curvature-v2.mp4
+          git add Curvature-v2.mp4
+          git commit -q -m "Rendered video (run ${{ github.run_number }})"
+          git push -f origin output

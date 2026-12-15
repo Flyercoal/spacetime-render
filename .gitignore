@@ -1,0 +1,6 @@
+frames/
+*.wav
+*.png
+video.mp4
+list.txt
+__pycache__/
