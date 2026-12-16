@@ -62,31 +62,35 @@ CAPS = [  # t0, t1, title, sub
 
 # ================================================================= ACT A : solar system
 PL = [  # name, radius, well depth, size, colour, phase, t_form
-    ("MERCURY", 7.5, 0.5, 0.55, (0.62, 0.58, 0.55), 0.3, 18.6),
-    ("VENUS", 10.5, 0.9, 0.9, (0.92, 0.80, 0.58), 2.2, 19.0),
-    ("EARTH", 14.0, 1.0, 0.95, (0.30, 0.52, 0.95), 4.1, 19.4),
-    ("MARS", 18.0, 0.6, 0.7, (0.86, 0.42, 0.26), 5.3, 19.8),
-    ("JUPITER", 26.0, 4.5, 2.6, (0.86, 0.72, 0.55), 1.0, 14.0),
-    ("SATURN", 35.0, 3.2, 2.2, (0.90, 0.82, 0.62), 3.6, 15.0),
-    ("URANUS", 45.0, 2.0, 1.5, (0.62, 0.85, 0.90), 5.6, 16.0),
-    ("NEPTUNE", 55.0, 2.0, 1.45, (0.35, 0.50, 0.95), 2.7, 17.0),
+    ("MERCURY", 7.5, 0.5, 0.36, (0.62, 0.58, 0.55), 0.3, 18.4),
+    ("VENUS", 10.5, 0.9, 0.58, (0.92, 0.80, 0.58), 2.2, 19.4),
+    ("EARTH", 14.0, 1.0, 0.62, (0.30, 0.52, 0.95), 4.1, 20.4),
+    ("MARS", 18.0, 0.6, 0.45, (0.86, 0.42, 0.26), 5.3, 21.4),
+    ("JUPITER", 26.0, 4.5, 1.7, (0.86, 0.72, 0.55), 1.0, 14.0),
+    ("SATURN", 35.0, 3.2, 1.45, (0.90, 0.82, 0.62), 3.6, 15.0),
+    ("URANUS", 45.0, 2.0, 1.0, (0.62, 0.85, 0.90), 5.6, 16.0),
+    ("NEPTUNE", 55.0, 2.0, 0.95, (0.35, 0.50, 0.95), 2.7, 17.0),
 ]
-NA = 46000
+NA = 90000
 A = {}
-A["r0"] = np.sqrt(rng.uniform(0, 1, NA)) * 70 + rng.normal(0, 2, NA)
+A["r0"] = np.abs(rng.normal(30, 13, NA)) + 3
 A["th0"] = rng.uniform(0, 2 * np.pi, NA)
 A["in"] = rng.random(NA) < 0.22                      # falls into the young sun
 inner = (~A["in"]) & (rng.random(NA) < 0.42)        # warm tight rings near the sun
-rd = np.where(inner, rng.uniform(4.5, 22, NA), rng.uniform(20, 66, NA) ** 1.0)
-ring_step = 1.25
-rd = np.where(inner, np.round(rd / ring_step) * ring_step + rng.normal(0, 0.18, NA), rd + rng.normal(0, 1.0, NA))
+rd = np.where(inner, rng.uniform(4.5, 16, NA), rng.uniform(17, 66, NA) ** 1.0)
+ring_step = 2.7
+rd = np.where(inner, np.round(rd / ring_step) * ring_step + rng.normal(0, 0.42, NA), rd + rng.normal(0, 1.0, NA))
 A["rd"] = np.where(A["in"], 0.0, rd)
 A["inner"] = inner
 A["arm"] = rng.integers(0, 2, NA) * np.pi
 A["dth"] = rng.normal(0, 0.10, NA) * np.where(inner, 1.0, 3.0)
 A["z0"] = np.abs(rng.normal(0, 0.6, NA))
-A["b"] = rng.uniform(0.35, 1.0, NA) ** 1.8
-A["rad"] = rng.uniform(0.06, 0.16, NA)
+A["b"] = rng.uniform(0.1, 1.0, NA) ** 2.6
+A["rad"] = np.clip(rng.lognormal(math.log(0.04), 0.55, NA), 0.012, 0.18)
+A["gas"] = rng.random(NA) < 0.4
+A["tint"] = rng.normal(0, 1, NA)
+A["early"] = rng.random(NA) < 0.3
+A["dth"] = np.where(A["gas"], A["dth"] * 2.2, A["dth"])
 A["band"] = np.full(NA, -1)
 for i, p in enumerate(PL):
     w = 1.3 + 0.12 * p[2] * 4
@@ -108,11 +112,11 @@ def planet_xy(i, t):
 
 def A_height(t):
     m = A_mass(t)
-    pls = []
+    pls = []; prip = []
     for i in range(len(PL)):
         g = planet_grow(i, t)
         if g > 0:
-            x, y = planet_xy(i, t); pls.append((x, y, PL[i][2] * g))
+            x, y = planet_xy(i, t); pls.append((x, y, PL[i][2] * g)); prip.append(PL[i][6] + 1.2)
     rip = []
     for t0, amp, sp in ((-2.0, 0.55, 9.0), (0.6, 0.45, 9.0), (2.8, 0.45, 9.0), (5.5, 1.6, 22.0)):
         if t > t0: rip.append((t0, amp, sp))
@@ -126,6 +130,10 @@ def A_height(t):
         for t0, amp, sp in rip:
             d = r - sp * (t - t0) - 3
             z = z + amp * math.exp(-(t - t0) / 2.2) * np.exp(-(d / 4.5) ** 2) * np.cos(d * 0.9) * clamp(r / 6)
+        for (px, py, dp), tr in zip(pls, prip):
+            if t > tr:
+                k = t - tr; rr = np.sqrt((X - px) ** 2 + (Y - py) ** 2); d = rr - 7.0 * k - 1.5
+                z = z + 0.22 * (1 + 0.15 * dp) * math.exp(-k / 1.6) * np.exp(-(d / 2.5) ** 2) * np.cos(d * 1.4)
         return z
     return h
 
@@ -145,23 +153,32 @@ def A_particles(t):
         sel = A["band"] == i
         a = PL[i][5] + omega(PL[i][1]) * tau(t)
         d = wrap(th[sel] - a)
-        th[sel] = a + d * (1 - g) ** 1.5
-        r[sel] = lerp(r[sel], PL[i][1], g)
-        b[sel] *= (1 - g) ** 1.4
+        dd = d * (1 - g) ** 1.5
+        th[sel] = a + dd
+        # dust stretches into curved tails as it is swallowed (inner part leads, outer part trails)
+        r[sel] = PL[i][1] + (r[sel] - PL[i][1]) * (1 - g) + 3.2 * g * (1 - g) * np.tanh(dd * 2.5) * (1 + 0.1 * PL[i][2])
+        b[sel] *= (1 - g) ** 1.2 * (1 + 2.5 * g * (1 - g) * np.exp(-np.abs(dd) * 2))
+        # neighbours are pushed away, opening a clean gap
+        near = (~sel) & (np.abs(r - PL[i][1]) < 3.5 + 0.4 * PL[i][2])
+        r[near] = r[near] + np.sign(r[near] - PL[i][1]) * 1.4 * g
     b = b * (1 - 0.55 * ss(22.0, 27.0, t))                   # dust clears
     X, Y = r * np.cos(th), r * np.sin(th)
     Z = h(X, Y) + lerp(A["z0"] + 0.4, 0.12 + 0.15 * A["z0"], ss(5, 10, t))
     ign = A_ign(t)
     warm = np.clip(np.where(A["inner"], 0.9, 0.05) * ign + np.where(A["in"], 0.6, 0), 0, 1)
     col = np.stack([lerp(0.80, 1.00, warm), lerp(0.86, 0.80, warm), lerp(1.00, 0.55, warm)], -1)
-    return np.stack([X, Y, Z], -1), A["rad"] * np.where(A["inner"], 0.8, 1.0), col, b
+    Z = Z + np.where(A["gas"], A["z0"] * 0.8 * (1 - 0.6 * ss(5, 10, t)), 0)
+    tj = (A["tint"] * 0.07)[:, None] * np.array([1.0, 0.2, -1.0])
+    col = np.clip(col + tj, 0, 1.2)
+    b = b * np.where(A["gas"], 0.32, 1.0) * lerp(0.3, 1.0, ss(4, 9, t)) * np.where(A["early"], 1.0, ss(3.6, 6.5, t))
+    return np.stack([X, Y, Z], -1), A["rad"] * np.where(A["gas"], 0.6, 1.0), col, b
 
 
 def A_cam(t):
     pull = s1(29.0, 33.0, t)
     d = lerp(46, 105, s1(3.5, 10, t)); d = lerp(d, 165, s1(12, 20, t)); d = lerp(d, 120, s1(22, 28, t))
     d = d * math.exp(math.log(9.0) * pull)
-    az = 15 + 2.2 * t
+    az = 15 + 1.2 * t
     el = lerp(28, 36, s1(3, 12, t)); el = lerp(el, 52, s1(22, 28, t)); el = lerp(el, 72, pull)
     tz = -6 * s1(3, 8, t) * (1 - pull)
     return Cam((0, 0, tz), d, az, el)
@@ -279,7 +296,7 @@ ZBH = -10.0
 def C_cam(t):
     k = s1(46.0, 50.0, t)
     d = lerp(140, 62, k) - 8 * s1(50, 61, t)
-    el = lerp(58, 34, k)
+    el = lerp(58, 42, k)
     return Cam((0, 0, ZBH + 2.0), d, 140 + 3.0 * (t - 46), el)
 
 
@@ -335,3 +352,115 @@ def C_particles(t):
     col = np.stack([np.ones_like(warm), lerp(0.85, 0.62, warm), lerp(0.8, 0.30, warm)], -1)
     b = C["b"] * np.where(C["r"] < 5, 0.9, 0.35)
     return np.stack([X, Y, Z], -1), C["rad"] * (1 + C["r"] / 10), col, b, th
+
+
+# ================================================================= ACT T : Theia hits Earth, the Moon forms
+# Inserted between 22 s and 29 s of the story; everything after it runs 7 s later.
+T_IN, T_OUT, SHIFT = 21.4, 28.6, 7.0
+DUR = 61.0 + SHIFT
+T_IMP = 24.3
+RE, RT = 1.0, 0.55                       # Earth and Theia radii
+GM = 20.0
+ZE = 0.0                                  # Earth centre height in the act's local frame
+
+
+def T_h(X, Y, t):
+    r2 = X * X + Y * Y
+    z = -1.25 / np.sqrt(1 + r2 / 1.3) + 0.25 - 0.06
+    if t > T_IMP:
+        k = t - T_IMP; d = np.sqrt(r2) - 6.0 * k - 1.0
+        z = z + 0.35 * math.exp(-k / 1.8) * np.exp(-(d / 1.8) ** 2) * np.cos(d * 1.7)
+    return z
+
+
+def theia_pos(t):
+    """Theia falls in on a curved path and grazes Earth at T_IMP."""
+    k = T_IMP - t
+    ang = math.pi * 0.95 + 0.35 * k
+    rr = RE + RT * 0.85 + 2.1 * k ** 1.25
+    return np.array([rr * math.cos(ang), rr * math.sin(ang), ZE + 0.18 * k])
+
+
+# debris: integrate once with gravity + gentle settling into a ring
+ND = 26000
+_dt = 1.0 / 120
+_steps = int((T_OUT + 1.0 - T_IMP) / _dt) + 2
+_imp = theia_pos(T_IMP - 1e-3); _n = _imp / np.linalg.norm(_imp)
+_tan = np.cross([0, 0, 1.0], _n); _tan /= np.linalg.norm(_tan)
+_p = np.tile(_n * RE * 1.02, (ND, 1)) + rng.normal(0, 0.08, (ND, 3))
+_vr = np.abs(rng.normal(1.3, 0.9, ND)); _vt = rng.normal(5.4, 0.6, ND); _vz = rng.normal(0, 0.45, ND)
+_v = _n[None] * _vr[:, None] + (-_tan)[None] * _vt[:, None] + np.array([0, 0, 1.0])[None] * _vz[:, None]
+_v += rng.normal(0, 0.25, (ND, 3))
+_hist = np.zeros((_steps, ND, 3), np.float32); _alive = np.ones(ND, bool); _dead_at = np.full(ND, 10 ** 9)
+for i in range(_steps):
+    _hist[i] = _p
+    rv = np.linalg.norm(_p, axis=1, keepdims=True)
+    acc = -GM * _p / np.maximum(rv, 0.6) ** 3
+    vz = _v[:, 2:3]
+    acc[:, 2:3] += -1.2 * vz - 1.0 * _p[:, 2:3]            # settles into the orbital plane
+    rhat = _p / rv
+    vrad = (_v * rhat).sum(1, keepdims=True)
+    acc += -0.55 * vrad * rhat                              # damp radial motion: orbits circularise
+    _v += acc * _dt; _p = _p + _v * _dt
+    hit = (np.linalg.norm(_p, axis=1) < RE * 0.98) & _alive
+    _dead_at[hit] = i; _alive &= ~hit
+D_b = rng.uniform(0.3, 1.0, ND) ** 1.5
+D_rad = np.clip(rng.lognormal(math.log(0.016), 0.5, ND), 0.006, 0.05)
+MOON_R = 3.1
+
+
+def T_moon(t):
+    g = s1(T_IMP + 2.0, T_IMP + 4.6, t)
+    a = 0.7 + (GM / MOON_R ** 3) ** 0.5 * (t - T_IMP)
+    return g, np.array([MOON_R * math.cos(a), MOON_R * math.sin(a), ZE + 0.05])
+
+
+def T_debris(t):
+    if t < T_IMP: return None
+    i = min(int((t - T_IMP) / _dt), _steps - 1)
+    P = _hist[i].astype(np.float64).copy()
+    vis = _dead_at > i
+    g, mp = T_moon(t)
+    if g > 0:   # ring material clumps into the Moon
+        ang = np.arctan2(P[:, 1], P[:, 0]); ma = math.atan2(mp[1], mp[0])
+        d = wrap(ang - ma); rr = np.hypot(P[:, 0], P[:, 1])
+        dd = d * (1 - g) ** 1.4; rr = lerp(rr, MOON_R, g)
+        P[:, 0] = rr * np.cos(ma + dd); P[:, 1] = rr * np.sin(ma + dd); P[:, 2] = lerp(P[:, 2], mp[2], g)
+    k = t - T_IMP
+    heat = math.exp(-k / 1.8)
+    col = np.stack([np.ones(ND), np.full(ND, lerp(0.55, 0.30, heat)), np.full(ND, lerp(0.38, 0.05, heat))], -1)
+    b = D_b * vis * lerp(0.35, 0.9, heat) * (1 - s1(T_IMP + 2.4, T_IMP + 5.0, t) * 0.9)
+    return P, D_rad * (1 + 1.5 * heat), col, b
+
+
+def T_molten(t): return 0.0 if t < T_IMP else math.exp(-(t - T_IMP) / 1.3)
+
+
+def T_cam(t):
+    k = s1(T_IN, 23.5, t)
+    d = lerp(40, 11.5, k); d = lerp(d, 13.5, s1(T_IMP, T_IMP + 2.5, t)); d = lerp(d, 30, s1(27.2, T_OUT + 1, t))
+    az = 205 + 6.0 * (t - T_IN)
+    el = lerp(32, 20, k) + 6 * s1(26, 29, t)
+    return Cam((0.4, 0, ZE - 0.2), d, az, el)
+
+
+T_CAPS = [
+    (22.4, 24.2, "THEIA, ON A COLLISION COURSE", "A MARS-SIZED WORLD"),
+    (24.5, 28.5, "THE IMPACT THAT MADE THE MOON", "MOLTEN DEBRIS GATHERS INTO A NEW WORLD"),
+]
+
+
+def story(t):
+    """(act, act-local time, weight) for virtual time t (68 s)."""
+    wi, wo = s1(T_IN, T_IN + 1.0, t), s1(T_OUT, T_OUT + 1.0, t)
+    if t < T_IN: return [(n, t, w) for n, w in acts(t)]
+    if t < T_OUT + 1.0:
+        out = []
+        if wi < 1: out.append(("A", t, 1 - wi))
+        if wi * (1 - wo) > 1e-3: out.append(("T", t, wi * (1 - wo)))
+        if wo > 0: out.append(("A", t - SHIFT, wo))
+        return out
+    return [(n, t - SHIFT, w) for n, w in acts(t - SHIFT)]
+
+
+CAPS_V = [c for c in CAPS if c[1] <= 22.0] + T_CAPS + [(c[0] + SHIFT, c[1] + SHIFT, c[2], c[3]) for c in CAPS if c[0] >= 22.0]

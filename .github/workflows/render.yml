@@ -14,8 +14,8 @@ permissions:
   contents: write
 
 env:
-  TOTAL_FRAMES: 1830      # 61 s at 30 fps
-  CHUNKS: 20
+  TOTAL_FRAMES: 2040      # 68 s at 30 fps
+  CHUNKS: 60
   SAMPLES: ${{ github.event.inputs.samples || '24' }}
 
 jobs:
@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -76,17 +76,26 @@ jobs:
           ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy video.mp4
           python audio.py
           ffmpeg -v error -y -i video.mp4 -i audio.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k \
-            -shortest -movflags +faststart "Curvature-v2.mp4"
-          ffprobe -v error -show_entries format=duration,size -of compact "Curvature-v2.mp4"
+            -shortest -movflags +faststart "Curvature-v3.mp4"
+          ffprobe -v error -show_entries format=duration,size -of compact "Curvature-v3.mp4"
       - uses: actions/upload-artifact@v4
         with:
           name: final-video
-          path: Curvature-v2.mp4
-      - name: Publish to the output branch
+          path: Curvature-v3.mp4
+      - name: Web-size copy, release and output branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 Curvature-v3.mp4)
+          VB=$(python3 -c "print(int((85*8*1024*1024/$DUR - 192000)/1000))")
+          ffmpeg -v error -y -i Curvature-v3.mp4 -c:v libx264 -preset slow -b:v ${VB}k -pass 1 -an -f mp4 /dev/null
+          ffmpeg -v error -y -i Curvature-v3.mp4 -c:v libx264 -preset slow -b:v ${VB}k -pass 2 -c:a copy -movflags +faststart Curvature-v3-web.mp4
+          gh release delete v3 -y --cleanup-tag 2>/dev/null || true
+          gh release create v3 Curvature-v3.mp4 Curvature-v3-web.mp4 --title "Curvature v3 (run ${{ github.run_number }})" --notes "Full quality and web-size versions."
+          mkdir /tmp/pub && cp Curvature-v3-web.mp4 /tmp/pub/
           git config user.name "render-bot"; git config user.email "render-bot@users.noreply.github.com"
-          git checkout --orphan output
-          git rm -rf -q . ; git clean -fdq -e Curvature-v2.mp4
-          git add Curvature-v2.mp4
-          git commit -q -m "Rendered video (run ${{ github.run_number }})"
-          git push -f origin output
+          git checkout --orphan output-v3
+          git rm -rf -q --cached . && git clean -fdxq
+          cp /tmp/pub/Curvature-v3-web.mp4 .
+          git add Curvature-v3-web.mp4 && git commit -q -m "Rendered video v3 (run ${{ github.run_number }})"
+          git push -f origin output-v3

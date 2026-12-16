@@ -2,7 +2,7 @@
 import numpy as np, wave
 import sim
 
-SR, DUR = 44100, sim.DUR
+SR, DUR = 44100, 61.0          # legacy timeline; the Theia section is spliced in below
 N = int(SR * DUR)
 t = np.arange(N) / SR
 rng = np.random.default_rng(3)
@@ -99,11 +99,47 @@ L_ = N + ir_len
 D = np.fft.rfft(dry, L_)
 wetL = np.fft.irfft(D * np.fft.rfft(ir, L_), L_)[:N]
 wetR = np.fft.irfft(D * np.fft.rfft(np.roll(ir, 331), L_), L_)[:N]
-fade = 1 - ss(59.8, 61.0, t)
-L = (dry * 0.8 + wetL * 0.45) * fade; R = (dry * 0.8 + wetR * 0.45) * fade
+L = dry * 0.8 + wetL * 0.45; R = dry * 0.8 + wetR * 0.45
+
+# ---- Theia section (7 s), spliced in at 22 s
+TS = sim.SHIFT; XF = 0.6; NT = int((TS + XF) * SR); tt = np.arange(NT) / SR; vt = tt + 22.0 - XF / 2     # virtual time
+def envT(t0, att, dec):
+    e = np.zeros(NT); i0 = int((t0 - vt[0]) * SR)
+    if 0 <= i0 < NT:
+        k = tt[i0:] - (t0 - vt[0]); e[i0:] = np.minimum(1, k / att) * np.exp(-np.maximum(k - att, 0) / dec)
+    return e
+padT = np.zeros(NT)
+for i, f in enumerate([110, 164.81, 220, 246.94, 329.63]):
+    padT += (np.sin(2 * np.pi * f * tt + i) + 0.18 * np.sin(4 * np.pi * f * tt)) * (0.7 + 0.3 * np.sin(2 * np.pi * 0.08 * tt + i))
+padT *= 0.55 / 5 * 0.8
+nT = rng.normal(0, 1, NT)
+def lpT(x, fc):
+    X = np.fft.rfft(x); f = np.fft.rfftfreq(len(x), 1 / SR); return np.fft.irfft(X / (1 + (f / fc) ** 4), len(x))
+imp = sim.T_IMP
+approach = lpT(nT, 900) * np.clip((vt - 22.3) / (imp - 22.3), 0, 1) ** 2 * (vt < imp) * 0.9
+fq = 30 + 70 * np.exp(-np.maximum(vt - imp, 0) * 2.5)
+boomT = np.sin(2 * np.pi * np.cumsum(fq) / SR) * envT(imp, 0.004, 2.4) * 1.1
+crack = lpT(nT, 3500) * envT(imp, 0.002, 0.25) * 0.9
+sizzle = lpT(nT * (0.5 + 0.5 * np.abs(np.sin(2 * np.pi * 7 * tt))), 2500) * envT(imp + 0.2, 0.3, 2.2) * 0.35
+chime = sum(0.07 * np.sin(2 * np.pi * f * tt) * envT(imp + 3.8, 0.01, 1.5) for f in (880, 1318.5, 1760))
+monoT = padT + approach + boomT + crack + sizzle + chime
+irT = ir[: int(1.2 * SR)]
+wT = np.convolve(monoT, irT[::4], mode="full")[:NT] * 0.5
+LT = monoT * 0.8 + wT * 0.45; RT_ = monoT * 0.8 + np.roll(wT, 331) * 0.45
+LT *= 1.6 / max(np.abs(LT).max(), 1e-6) * np.abs(L).max() * 0.6; RT_ *= 1.6 / max(np.abs(RT_).max(), 1e-6) * np.abs(R).max() * 0.6
+h = int(XF / 2 * SR); cut = int(22.0 * SR); xf = 2 * h; up = np.linspace(0, 1, xf); dn = 1 - up
+def splice(a, mid):
+    out = np.zeros(int(sim.DUR * SR) + xf)
+    head = a[:cut + h].copy(); head[-xf:] *= dn; out[:len(head)] += head
+    m = mid[:NT].copy(); m[:xf] *= up; m[-xf:] *= dn; s0 = cut - h; out[s0:s0 + len(m)] += m
+    tail = a[cut - h:].copy(); tail[:xf] *= up; s1_ = s0 + len(m) - xf; out[s1_:s1_ + len(tail)] += tail[: len(out) - s1_]
+    return out[: int(sim.DUR * SR)]
+L = splice(L, LT); R = splice(R, RT_)
+n = len(L); tv = np.arange(n) / SR
+fade = 1 - ss(sim.DUR - 1.2, sim.DUR, tv); L *= fade; R *= fade
 pk = max(np.abs(L).max(), np.abs(R).max())
 L = np.tanh(1.2 * L / pk) / np.tanh(1.2) * 0.89; R = np.tanh(1.2 * R / pk) / np.tanh(1.2) * 0.89
 with wave.open("audio.wav", "wb") as w:
     w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
     w.writeframes((np.stack([L, R], -1) * 32767).astype(np.int16).tobytes())
-print("audio.wav", DUR, "s")
+print("audio.wav", len(L) / SR, "s")
